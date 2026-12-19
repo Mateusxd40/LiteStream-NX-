@@ -1,0 +1,47 @@
+name: LiteStream NX - build experimental
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project host/LiteStream.Host.csproj -- self-test
+      - run: dotnet publish host/LiteStream.Host.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist/host
+      - name: Check Playnite module syntax
+        shell: pwsh
+        run: |
+          $tokens = $null; $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("$PWD/playnite/LiteStreamNX.psm1", [ref]$tokens, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | Write-Error; exit 1 }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiteStream-Host-win-x64
+          path: |
+            dist/host/LiteStream.Host.exe
+            playnite/
+  switch:
+    runs-on: ubuntu-latest
+    container:
+      image: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build native client
+        shell: bash
+        run: |
+          if dkp-pacman -Q switch-enet >/dev/null 2>&1; then dkp-pacman --noconfirm -R switch-enet; fi
+          bash scripts/build_switch.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LiteStream-NX-experimental
+          path: |
+            dist/LiteStream-NX.nro
+            dist/UPSTREAM-LICENSE.txt
