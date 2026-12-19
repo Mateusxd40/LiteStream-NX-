@@ -15,6 +15,9 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - run: dotnet run --project host/LiteStream.Host.csproj -- self-test
+      - name: Check host source invariants
+        shell: bash
+        run: python3 tests/check_host_source.py
       - run: dotnet publish host/LiteStream.Host.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o dist/host
       - name: Check Playnite module syntax
         shell: pwsh

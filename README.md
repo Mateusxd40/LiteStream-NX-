@@ -2,6 +2,8 @@
 
 Cliente de streaming local para Nintendo Switch Lite (Mariko), com catálogo nativo em PT-BR e host Windows. **Versão 0.1 experimental — código inicial, sem validação em hardware.**
 
+O projeto está em `Mateusxd40/LiteStream-NX-`. A primeira compilação do host Windows passou no CI; o NRO depende do job nativo e ainda precisa ser testado no Lite.
+
 ## Arquitetura
 
 - Cliente NRO: overlay reproduzível sobre Moonlight-Switch v1.5.0, compilado a partir do commit fixo indicado em `scripts/build_switch.sh`. Protocolo, pareamento, controles, áudio e decoder permanecem upstream.
@@ -29,6 +31,10 @@ Cliente de streaming local para Nintendo Switch Lite (Mariko), com catálogo nat
 - A opção de encerramento forçado do Sunshine continua disponível no catálogo com aviso; não a use durante salvamento.
 - Se o Playnite não conseguir confirmar o processo/cancelamento, o host bloqueia novas sessões. `reset` apenas limpa uma sessão já comprovadamente encerrada. Jogos abertos fora do Playnite e launchers com tracking incorreto exigem validação manual.
 - Utilize somente a LAN; não encaminhe portas do Sunshine para a internet.
+
+## Decisões de segurança
+
+O host não aceita caminho de executável, argumento ou comando arbitrário vindo do Switch. Ele aceita apenas um GUID presente no catálogo exportado pelo Playnite e monta o URI oficial do Playnite. A sincronização é local, exige Sunshine parado e cria backup antes de substituir `apps.json`.
 
 ## Próximas etapas
 
