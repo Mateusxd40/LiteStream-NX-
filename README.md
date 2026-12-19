@@ -37,3 +37,11 @@ Testar no Switch Lite e RTX 3050 (controle integrado, TFT touch, God of War, Ste
 ## Créditos e licença
 
 Base GPL-3.0: [Moonlight-Switch](https://github.com/XITRIX/Moonlight-Switch), [Moonlight Common C](https://github.com/moonlight-stream/moonlight-common-c) e dependências upstream. Host e alterações disponibilizados sob GPL-3.0; manter créditos e distribuir a fonte correspondente e a receita de build junto a qualquer binário. Sunshine e Playnite permanecem componentes externos. Este projeto não é afiliado à Nintendo, Microsoft ou Moonlight.
+
+### Recuperação manual de sessão sem confirmação
+
+Se o Playnite travou e não emitiu evento de encerramento: verifique no Gerenciador de Tarefas que **nenhum jogo** continua aberto, pare Sunshine/Playnite e faça backup de `%LOCALAPPDATA%\LiteStreamNX\active.json` e da pasta `state`, renomeando-os antes de reiniciar. Nunca faça isso durante uma partida ou sincronização. Esta recuperação é manual na versão 0.1.
+
+### Verificação
+
+O script `tests/check_overlay.py` verifica a aplicação das mudanças no checkout fixado; não substitui compilação nem teste de streaming. O host possui `self-test` para fusão do catálogo e estados de sessão, executado pelo CI.

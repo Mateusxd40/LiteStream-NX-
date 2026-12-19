@@ -1,0 +1,6 @@
+Id: LiteStreamNX_Catalog
+Name: LiteStream NX — Biblioteca
+Author: LiteStream NX contributors
+Version: 0.1.0
+Module: LiteStreamNX.psm1
+Type: Script
