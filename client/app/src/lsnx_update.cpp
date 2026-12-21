@@ -106,6 +106,15 @@ LsnxUpdateTab::LsnxUpdateTab() {
     action->setText("Procurar atualização");
     action->registerClickAction([this](View*) { onAction(); return true; });
     box->addView(action);
+    auto* reinstall = new DetailCell();
+    reinstall->setText("Reinstalar a versão do GitHub");
+    reinstall->setDetailText("mesmo se já estiver nela");
+    reinstall->registerClickAction([this](View*) {
+        if (state == 2 && !files.empty()) download();
+        else if (state != 1 && state != 3) check();
+        return true;
+    });
+    box->addView(reinstall);
     addView(box);
 }
 
