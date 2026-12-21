@@ -112,7 +112,7 @@ static class NspMaker {
         }
         n[0x3025] = 0; n[0x3026] = 0; n[0x3027] = 1;      // startup account, switch lock, add-on registration
         if (R32(n, 0x302C) == 0) W32(n, 0x302C, 1);        // supported languages
-        n[0x3034] = 0; n[0x3035] = 1;  // video capture "Enabled": the app calls appletInitializeGamePlayRecording n[0x3036] = 0; n[0x3037] = 0;
+        n[0x3034] = 0; n[0x3035] = 1; n[0x3036] = 0; n[0x3037] = 0;  // screenshot, video capture "Enabled", data loss, play log
         W64(n, 0x3038, tid);                                // presence group
         W64(n, 0x3070, tid ^ 0x1000);                       // add-on base
         W64(n, 0x3078, tid);                                // save owner

@@ -44,6 +44,12 @@ def apply(root):
     # Do not change the tested upstream decoder, networking, or target names.
     r("CMakeLists.txt", '--create "${PROJECT_NAME}" "${PROJECT_AUTHOR}"', '--create "LiteStream NX" "${PROJECT_AUTHOR}"')
     r("app/src/main.cpp", 'getHomeDirectory("Moonlight-Switch")', 'getHomeDirectory("LiteStream-NX")')
+    # Starting video recording when the title's NACP does not say "Enabled" (1) crashes the
+    # system's am (2128-0007) on an installed NSP. Only start it when the NACP allows it.
+    r("app/src/main.cpp", "    appletInitializeGamePlayRecording();\n    appletSetWirelessPriorityMode",
+      "    {\n        NacpStruct lsnx_nacp{};\n"
+      "        if (R_SUCCEEDED(appletGetMainAppletApplicationControlProperty(&lsnx_nacp)) && lsnx_nacp.video_capture == 1)\n"
+      "            appletInitializeGamePlayRecording();\n    }\n    appletSetWirelessPriorityMode")
     r("app/src/utils/Settings.hpp", "VideoCodec m_video_codec = H265;", "VideoCodec m_video_codec = H264;")
     r("app/src/utils/Settings.hpp", "int m_bitrate = 10000;", "int m_bitrate = 15000;")
     r("app/src/app_list_view.cpp", "gridView = new GridView();", "gridView = new GridView(5);")
