@@ -131,6 +131,7 @@ int lsnxInstallSelf(const std::string& dir) {
     std::memcpy(&nacp, nacp_bytes.data(), sizeof(nacp));
     NacpPatch nacp_patch{.name = "LiteStream NX", .author = "Mateusxd40", .tid = tid};
     patchNacp(nacp, nacp_patch);
+    nacp.video_capture = 0x01;  // "Enabled": the app calls appletInitializeGamePlayRecording itself
     FileEntries control_romfs;
     addFileEntry(control_romfs, "/control.nacp", &nacp, sizeof(nacp));
     addFileEntry(control_romfs, "/icon_AmericanEnglish.dat", icon.data(), icon.size());
