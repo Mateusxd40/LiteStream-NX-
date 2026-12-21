@@ -25,4 +25,7 @@ std::string speed(double bps);      // "12,4 MB/s"
 std::string eta(long long sec);     // "8 min", "1 h 05 min"
 std::string percent(double p01);    // "45%"
 
+// Diagnostic log on the SD card (sdmc:/switch/LiteStream-NX/lsnx_log.txt), read by the PC over FTP.
+void log(const std::string& msg);
+
 }

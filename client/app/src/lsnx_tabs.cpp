@@ -40,7 +40,7 @@ bool focusInside(View* root) {
 
 // ---------- base ----------
 
-LsnxTab::LsnxTab(const std::string& title, int refreshMs) : refreshMs(refreshMs) {
+LsnxTab::LsnxTab(const std::string& title, int refreshMs) : refreshMs(refreshMs), logName(title) {
     alive = std::make_shared<bool>(true);
     setAxis(Axis::COLUMN);
     setGrow(1);
@@ -63,10 +63,11 @@ LsnxTab::LsnxTab(const std::string& title, int refreshMs) : refreshMs(refreshMs)
     }, true);
 }
 
-LsnxTab::~LsnxTab() { *alive = false; }
+LsnxTab::~LsnxTab() { *alive = false; lsnx::log("aba fechada: " + logName); }
 
 void LsnxTab::willAppear(bool resetState) {
     Box::willAppear(resetState);
+    lsnx::log("aba aberta: " + logName);
     refresh();
 }
 

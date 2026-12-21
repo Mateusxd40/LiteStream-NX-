@@ -31,8 +31,8 @@ def apply(root):
       inc + "int makeForwarder(const Host& host, const App& app, bool add_moonlight_logo) {\n    return static_cast")
     r("app/src/forwarder_maker.cpp", "#else\n\nint makeForwarder(",
       "#else\n\nvoid lsnxCleanupOld() {}\nint lsnxInstallSelf(const std::string&) { return -1; }\n\nint makeForwarder(")
-    r("app/src/main_tabs_view.cpp", '#include "settings_tab.hpp"', '#include "settings_tab.hpp"\n#include "lsnx_tabs.hpp"\n#include "lsnx_update.hpp"')
-    r("app/src/main_tabs_view.cpp", "    MainTabs::instanse = this;", "    MainTabs::instanse = this;\n    lsnxCleanupOld();")
+    r("app/src/main_tabs_view.cpp", '#include "settings_tab.hpp"', '#include "settings_tab.hpp"\n#include "lsnx_tabs.hpp"\n#include "lsnx_update.hpp"\nvoid lsnxCrashInit();')
+    r("app/src/main_tabs_view.cpp", "    MainTabs::instanse = this;", "    MainTabs::instanse = this;\n    lsnxCrashInit();\n    lsnxCleanupOld();")
     r("app/src/main_tabs_view.cpp", '    addTab("tabs/about"_i18n, AboutTab::create);', '    addTab("Atualizar o app", LsnxUpdateTab::create);\n    addTab("tabs/about"_i18n, AboutTab::create);')
     r("app/src/main_tabs_view.cpp", '    addTab("tabs/add_host"_i18n, AddHostTab::create);', '''    if (!hosts.empty()) {
         addTab("Biblioteca do PC", LsnxLibraryTab::create);

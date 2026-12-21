@@ -6,9 +6,9 @@
 #include <deque>
 #include <fstream>
 #include <functional>
-#include <condition_variable>
 #include <mutex>
-#include <thread>
+#include <pthread.h>
+#include <unistd.h>
 #include <sys/stat.h>
 #include <vector>
 
@@ -42,7 +42,7 @@ struct CoverJob {
 };
 
 std::mutex coverMutex;
-std::condition_variable coverCv;
+
 std::deque<CoverJob> coverQueue;
 bool coverThreadStarted = false;
 
@@ -69,40 +69,50 @@ void coverLoad(const CoverJob& job) {
             std::rename((path + ".tmp").c_str(), path.c_str());
         }
     }
-    if (data.empty()) return;
+    if (data.empty()) { lsnx::log("capa sem dados " + job.id); return; }
     brls::sync([job, data]() {
         auto a = job.alive.lock();
         if (a && *a) {
-            try { job.image->setImageFromMem((const unsigned char*)data.data(), (int)data.size()); } catch (...) {}
+            lsnx::log("capa aplicando " + job.id + " " + std::to_string(data.size()));
+            try { job.image->setImageFromMem((const unsigned char*)data.data(), (int)data.size()); } catch (...) { lsnx::log("capa excecao"); }
+            lsnx::log("capa ok");
         }
     });
 }
 
 // Own thread: borealis' async loop sleeps 500 ms between tasks, too slow for covers.
-void coverThread() {
+// pthread like borealis: std::thread / condition_variable throw "Function not implemented" on the Switch.
+void* coverThread(void*) {
     for (;;) {
         CoverJob job;
+        bool have = false;
         {
-            std::unique_lock<std::mutex> lock(coverMutex);
-            coverCv.wait(lock, [] { return !coverQueue.empty(); });
-            job = coverQueue.front();
-            coverQueue.pop_front();
+            std::lock_guard<std::mutex> lock(coverMutex);
+            if (!coverQueue.empty()) {
+                job = coverQueue.front();
+                coverQueue.pop_front();
+                have = true;
+            }
         }
+        if (!have) { usleep(20000); continue; }
         auto a = job.alive.lock();
         if (!a || !*a) continue;  // cell already gone
         a.reset();
         try { coverLoad(job); } catch (...) {}
     }
+    return nullptr;
 }
 
 void coverRequest(const std::string& id, std::weak_ptr<bool> alive, Image* image) {
     std::lock_guard<std::mutex> lock(coverMutex);
     if (!coverThreadStarted) {
         coverThreadStarted = true;
-        std::thread(coverThread).detach();
+        pthread_t th;
+        if (pthread_create(&th, nullptr, coverThread, nullptr) == 0) pthread_detach(th);
+        else lsnx::log("capas: nao consegui criar a thread");
     }
     coverQueue.push_front({id, alive, image});  // newest first: what is on screen now
-    coverCv.notify_one();
+    lsnx::log("capa pedida " + id + " fila=" + std::to_string(coverQueue.size()));
 }
 // ---------- one game ----------
 
@@ -197,6 +207,7 @@ class GameCell : public Box {
     }
 
     ~GameCell() override { *alive = false; }
+    bool drawnOnce = false;
 
     // 349 games: draw (and ask for the cover of) only the cells near the visible area.
     void frame(FrameContext* ctx) override {
@@ -205,6 +216,7 @@ class GameCell : public Box {
             return;
         }
         if (hasCover && !requested) requestCover();
+        if (!drawnOnce) { drawnOnce = true; lsnx::log("desenhando celula " + id); }
         Box::frame(ctx);
     }
 
@@ -304,6 +316,7 @@ LsnxLibraryTab::LsnxLibraryTab() : LsnxTab("Biblioteca do PC", 0) {
 View* LsnxLibraryTab::create() { return new LsnxLibraryTab(); }
 
 void LsnxLibraryTab::selectStore(int index) {
+    lsnx::log("loja " + std::to_string(index));
     storeIndex = index;
     shown = PAGE;
     libSig.clear();
@@ -316,7 +329,9 @@ void LsnxLibraryTab::refresh() {
     busy = true;
     std::weak_ptr<bool> weak = alive;
     brls::async([this, weak]() {
+        lsnx::log("biblioteca: pedindo ao PC");
         auto r = lsnx::get("/api/library");
+        lsnx::log("biblioteca: resposta " + std::to_string(r.status) + " " + std::to_string(r.raw.size()) + " bytes");
         brls::sync([this, weak, r]() {
             auto a = weak.lock();
             if (!a || !*a) return;
@@ -344,6 +359,7 @@ void LsnxLibraryTab::build(const nlohmann::json& body, bool onlyInst) {
     }
     if (sig == libSig) return;  // nothing changed: keep the grid and the cursor where they are
     libSig = sig;
+    lsnx::log("montando loja " + store + " inst=" + std::to_string(inst.size()) + " nao=" + std::to_string(notInst.size()));
 
     bool hadFocus = focusInside(content) || focusStore;
     content->clearViews();
@@ -413,4 +429,5 @@ void LsnxLibraryTab::build(const nlohmann::json& body, bool onlyInst) {
     if (!onlyInst) section("Não instalados", notInst, shown);
     if (hadFocus && storeChip) Application::giveFocus(storeChip);
     focusStore = false;
+    lsnx::log("montagem pronta");
 }

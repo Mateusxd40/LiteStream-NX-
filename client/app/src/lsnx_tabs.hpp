@@ -22,6 +22,7 @@ class LsnxTab : public brls::Box {
     std::shared_ptr<bool> alive;
     bool busy = false;
     int refreshMs;
+    std::string logName;
 };
 
 class LsnxLibraryTab : public LsnxTab {

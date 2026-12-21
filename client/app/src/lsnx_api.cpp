@@ -3,6 +3,9 @@
 #include "Settings.hpp"
 #include <curl/curl.h>
 #include <cstdio>
+#ifdef __SWITCH__
+#include <switch.h>
+#endif
 #include <fstream>
 #include <mutex>
 
@@ -81,6 +84,22 @@ static Reply request(const std::string& path, bool is_post) {
     else if (r.status == 429) r.error = "Muitas tentativas com PIN errado. Aguarde 1 minuto.";
     else if (!r.ok()) r.error = r.body.is_object() ? r.body.value("error", std::string("Erro no PC.")) : "Erro no PC.";
     return r;
+}
+
+void log(const std::string& msg) {
+    static std::mutex m;
+    static bool first = true;
+    std::lock_guard<std::mutex> lock(m);
+    FILE* f = std::fopen("sdmc:/switch/LiteStream-NX/lsnx_log.txt", first ? "w" : "a");
+    first = false;
+    if (!f) return;
+#ifdef __SWITCH__
+    unsigned long ms = (unsigned long)(armTicksToNs(armGetSystemTick()) / 1000000ULL);
+#else
+    unsigned long ms = 0;
+#endif
+    std::fprintf(f, "%lu %s\n", ms, msg.c_str());
+    std::fclose(f);
 }
 
 Reply get(const std::string& path) { return request(path, false); }
