@@ -18,7 +18,8 @@ using json = nlohmann::json;
 
 namespace {
 
-const char* API = "https://api.github.com/repos/Mateusxd40/LiteStream-NX-/releases/latest";
+// Direct links to the newest release: no GitHub API, so no 60-requests-per-hour limit.
+const std::string LATEST = "https://github.com/Mateusxd40/LiteStream-NX-/releases/latest/download/";
 const char* CA = "romfs:/lsnx/cacert.pem";
 const char* DIR = "sdmc:/switch/LiteStream-NX/update";
 const char* FILES[] = {"main", "romfs.bin", "control.nacp", "icon.jpg"};
@@ -53,7 +54,15 @@ bool fetch(const std::string& url, std::string& out, std::string& err) {
     curl_easy_setopt(c, CURLOPT_WRITEDATA, &out);
     curl_easy_setopt(c, CURLOPT_TIMEOUT, 30L);
     CURLcode rc = curl_easy_perform(c);
+    long code = 0;
+    curl_easy_getinfo(c, CURLINFO_RESPONSE_CODE, &code);
     curl_easy_cleanup(c);
+    if (rc == CURLE_HTTP_RETURNED_ERROR) {
+        err = code == 404 ? "Ainda não tem versão publicada no GitHub." :
+              (code == 403 || code == 429) ? "O GitHub pediu para esperar um pouco. Tente de novo em alguns minutos." :
+              "O GitHub respondeu com erro " + std::to_string(code) + ".";
+        return false;
+    }
     if (rc != CURLE_OK) { err = std::string("Sem conexão com o GitHub (") + curl_easy_strerror(rc) + ")"; return false; }
     return true;
 }
@@ -139,14 +148,11 @@ void LsnxUpdateTab::check() {
     status->setText("Procurando atualização…");
     std::weak_ptr<bool> weak = alive;
     brls::async([this, weak]() {
-        std::string body, err, manifest;
-        bool ok = fetch(API, body, err);
-        json j = ok ? json::parse(body, nullptr, false) : json();
+        std::string err, manifest;
+        bool ok = fetch(LATEST + "lsnx-update.json", manifest, err);
+        json m = ok ? json::parse(manifest, nullptr, false) : json();
         std::map<std::string, std::string> urls;
-        if (ok && j.is_object())
-            for (auto& as : j["assets"]) urls[as.value("name", "")] = as.value("browser_download_url", "");
-        json m;
-        if (urls.count("lsnx-update.json") && fetch(urls["lsnx-update.json"], manifest, err)) m = json::parse(manifest, nullptr, false);
+        for (auto* f : FILES) urls[std::string("lsnx-") + f] = LATEST + "lsnx-" + f;
         brls::sync([this, weak, ok, err, urls, m]() {
             auto a = weak.lock();
             if (!a || !*a) return;
