@@ -35,13 +35,15 @@ def apply(root):
     r("app/src/main_tabs_view.cpp", "    MainTabs::instanse = this;", "    MainTabs::instanse = this;\n    lsnxCrashInit();\n    lsnxCleanupOld();")
     r("app/src/main_tabs_view.cpp", '    addTab("tabs/about"_i18n, AboutTab::create);', '    addTab("Atualizar o app", LsnxUpdateTab::create);\n    addTab("tabs/about"_i18n, AboutTab::create);')
     r("app/src/main_tabs_view.cpp", '    addTab("tabs/add_host"_i18n, AddHostTab::create);', '''    if (!hosts.empty()) {
-        addTab("Biblioteca do PC", LsnxLibraryTab::create);
         addTab("Downloads", LsnxDownloadsTab::create);
         addTab("Uso do PC", LsnxPcTab::create);
         addSeparator();
     }
     addTab("tabs/add_host"_i18n, AddHostTab::create);''')
     # Do not change the tested upstream decoder, networking, or target names.
+    # Biblioteca do PC is always the first tab.
+    r("app/src/main_tabs_view.cpp", "    auto hosts = Settings::instance().hosts();\n",
+      "    auto hosts = Settings::instance().hosts();\n    if (!hosts.empty()) {\n        addTab(\"Biblioteca do PC\", LsnxLibraryTab::create);\n        addSeparator();\n    }\n")
     r("CMakeLists.txt", '--create "${PROJECT_NAME}" "${PROJECT_AUTHOR}"', '--create "LiteStream NX" "${PROJECT_AUTHOR}"')
     r("app/src/main.cpp", 'getHomeDirectory("Moonlight-Switch")', 'getHomeDirectory("LiteStream-NX")')
     # Starting video recording when the title's NACP does not say "Enabled" (1) crashes the
@@ -58,10 +60,13 @@ def apply(root):
                             const std::string prefix = "LSNX | ";
                             sortedApps.erase(std::remove_if(sortedApps.begin(), sortedApps.end(),
                                 [&prefix](const AppInfo& app) {
-                                    return app.name.rfind(prefix, 0) != 0;
+                                    return app.name.rfind(prefix, 0) != 0 && app.name != "Desktop";
                                 }), sortedApps.end());
-                            for (auto& entry : sortedApps)
-                                entry.name.erase(0, prefix.size());
+                            // Sunshine's Desktop entry: the whole Windows screen (to answer prompts on the PC).
+                            for (auto& entry : sortedApps) {
+                                if (entry.name == "Desktop") entry.name = "Windows (área de trabalho)";
+                                else entry.name.erase(0, prefix.size());
+                            }
                             if (sortedApps.empty()) {
                                 auto* empty = new brls::Label();
                                 empty->setText("Nenhum jogo. Sincronize a biblioteca no PC e pressione X.");
@@ -71,7 +76,7 @@ def apply(root):
                                 Application::giveFocus(this);
                                 return;
                             }''')
-    r("app/src/app_list_view.cpp", "return lScore > rScore;", "return lScore != rScore ? lScore > rScore : l.name < r.name;")
+    r("app/src/app_list_view.cpp", "return lScore > rScore;", "bool lw = l.name.rfind(\"Windows (\", 0) == 0, rw = r.name.rfind(\"Windows (\", 0) == 0;\n        if (lw != rw) return lw;\n        return lScore != rScore ? lScore > rScore : l.name < r.name;")
     r("app/src/app_list_view.cpp", "getAppletFrameItem()->title = host.hostname;", 'getAppletFrameItem()->title = "Biblioteca • " + host.hostname;')
     # Keep Sunshine's forced quit behind the upstream confirmation. Make the
     # in-stream quit action request normal Windows close instead.
