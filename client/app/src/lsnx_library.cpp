@@ -6,7 +6,9 @@
 #include <deque>
 #include <fstream>
 #include <functional>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 #include <sys/stat.h>
 #include <vector>
 
@@ -26,8 +28,9 @@ bool focusInside(View* root) {
 std::string kindName(const std::string& k) {
     if (k == "steam") return "Steam";
     if (k == "epic") return "Epic Games";
-    if (k == "manual") return "Instalação direta";
-    return "Outro";
+    if (k == "xbox") return "Xbox";
+    if (k == "ea") return "EA app";
+    return "Nativo";
 }
 
 // ---------- covers: one at a time, newest request first, cached on the SD card ----------
@@ -39,8 +42,9 @@ struct CoverJob {
 };
 
 std::mutex coverMutex;
+std::condition_variable coverCv;
 std::deque<CoverJob> coverQueue;
-bool coverRunning = false;
+bool coverThreadStarted = false;
 
 std::string coverDir() { return Settings::instance().working_dir() + "/lsnx_covers/"; }
 
@@ -51,39 +55,9 @@ bool readFile(const std::string& path, std::string& out) {
     return !out.empty();
 }
 
-void coverStep();
-
-void coverRequest(const std::string& id, std::weak_ptr<bool> alive, Image* image) {
-    std::lock_guard<std::mutex> lock(coverMutex);
-    coverQueue.push_front({id, alive, image});
-    if (!coverRunning) {
-        coverRunning = true;
-        brls::async([]() { coverStep(); });
-    }
-}
-
-// Runs on the async thread; one cover per call so other requests (install, refresh) are not held up.
-void coverStepInner();
-void coverStep() {
-    try { coverStepInner(); } catch (...) {
-        std::lock_guard<std::mutex> lock(coverMutex);
-        coverQueue.clear();
-        coverRunning = false;
-    }
-}
-void coverStepInner() {
-    CoverJob job;
-    {
-        std::lock_guard<std::mutex> lock(coverMutex);
-        for (;;) {
-            if (coverQueue.empty()) { coverRunning = false; return; }
-            job = coverQueue.front();
-            coverQueue.pop_front();
-            auto a = job.alive.lock();
-            if (a && *a) break;  // cell still on screen
-        }
-    }
+void coverLoad(const CoverJob& job) {
     std::string path = coverDir() + job.id + ".jpg", data;
+    // 1) inside the NSP, 2) saved on the SD card, 3) asked to the PC (then saved).
     if (!readFile("romfs:/lsnx/covers/" + job.id + ".jpg", data) && !readFile(path, data)) {
         auto r = lsnx::get("/api/cover/" + job.id);
         if (r.status == 200 && r.raw.size() > 4 && (unsigned char)r.raw[0] == 0xFF && (unsigned char)r.raw[1] == 0xD8) {
@@ -95,17 +69,41 @@ void coverStepInner() {
             std::rename((path + ".tmp").c_str(), path.c_str());
         }
     }
-    if (!data.empty()) {
-        brls::sync([job, data]() {
-            auto a = job.alive.lock();
-            if (a && *a) {
-                try { job.image->setImageFromMem((const unsigned char*)data.data(), (int)data.size()); } catch (...) {}
-            }
-        });
-    }
-    brls::async([]() { coverStep(); });
+    if (data.empty()) return;
+    brls::sync([job, data]() {
+        auto a = job.alive.lock();
+        if (a && *a) {
+            try { job.image->setImageFromMem((const unsigned char*)data.data(), (int)data.size()); } catch (...) {}
+        }
+    });
 }
 
+// Own thread: borealis' async loop sleeps 500 ms between tasks, too slow for covers.
+void coverThread() {
+    for (;;) {
+        CoverJob job;
+        {
+            std::unique_lock<std::mutex> lock(coverMutex);
+            coverCv.wait(lock, [] { return !coverQueue.empty(); });
+            job = coverQueue.front();
+            coverQueue.pop_front();
+        }
+        auto a = job.alive.lock();
+        if (!a || !*a) continue;  // cell already gone
+        a.reset();
+        try { coverLoad(job); } catch (...) {}
+    }
+}
+
+void coverRequest(const std::string& id, std::weak_ptr<bool> alive, Image* image) {
+    std::lock_guard<std::mutex> lock(coverMutex);
+    if (!coverThreadStarted) {
+        coverThreadStarted = true;
+        std::thread(coverThread).detach();
+    }
+    coverQueue.push_front({id, alive, image});  // newest first: what is on screen now
+    coverCv.notify_one();
+}
 // ---------- one game ----------
 
 class GameCell : public Box {
@@ -231,43 +229,62 @@ class GameCell : public Box {
     Label* title = nullptr;
 };
 
-void confirmAction(const std::string& text, const std::string& button, const std::string& path) {
-    auto* d = new Dialog(text);
-    d->addButton("Cancelar", []() {});
-    d->addButton(button, [path]() {
-        brls::async([path]() {
-            auto r = lsnx::post(path);
-            std::string msg = r.ok() ? r.body.value("message", std::string("Pedido enviado ao PC.")) : r.error;
-            brls::sync([msg]() {
-                auto* done = new Dialog(msg);
-                done->addButton("OK", []() {});
-                done->open();
-            });
+void sendAction(const std::string& path) {
+    brls::async([path]() {
+        auto r = lsnx::post(path);
+        std::string msg = r.ok() ? r.body.value("message", std::string("Pedido enviado ao PC.")) : r.error;
+        brls::sync([msg]() {
+            auto* done = new Dialog(msg);
+            done->addButton("OK", []() {});
+            done->open();
         });
     });
-    d->open();
 }
 
+// A on a game: menu with what can be done to it.
 std::function<void()> clickFor(const nlohmann::json& g) {
     std::string id = g.value("id", std::string()), name = g.value("name", std::string()), kind = g.value("kind", std::string());
-    bool installed = g.value("installed", false), canInstall = g.value("canInstall", false), canUninstall = g.value("canUninstall", false);
+    bool installed = g.value("installed", false), running = g.value("running", false);
+    bool canInstall = g.value("canInstall", false), canUninstall = g.value("canUninstall", false);
     double size = g.value("size", 0.0);
-    return [id, name, kind, installed, canInstall, canUninstall, size]() {
+    return [id, name, kind, installed, running, canInstall, canUninstall, size]() {
+        std::string text = name + "\n" + kindName(kind) + (installed ? "  •  instalado" : "  •  não instalado") +
+                           (size > 0 ? "  •  " + lsnx::bytes(size) : "");
+        if (running) text += "\n\nEsse jogo está aberto agora.";
+        else if (installed) text += "\n\nPara jogar, use a lista de jogos do PC (primeira aba).";
+        auto* d = new Dialog(text);
         if (canInstall) {
-            std::string extra = kind == "steam" ? "\n\nA Steam reinicia no PC para começar." : "\n\nO PC confirma na Epic sozinho.";
-            confirmAction("Baixar " + name + " no PC?" + (size > 0 ? "\nTamanho: " + lsnx::bytes(size) : "") + extra, "Baixar", "/api/install/" + id);
-        } else if (canUninstall) {
-            confirmAction("Desinstalar " + name + " do disco do PC?\n\nLibera " + lsnx::bytes(size) + ". Os saves na nuvem não são apagados.",
-                          "Desinstalar", "/api/uninstall/" + id);
-        } else {
-            auto* d = new Dialog(installed ? name + "\n\nJogue pela aba do PC (lista de jogos)." : name + "\n\nEsse jogo não pode ser baixado por aqui.");
-            d->addButton("OK", []() {});
-            d->open();
+            std::string how = kind == "steam" ? "A Steam reinicia no PC e começa o download." :
+                              kind == "epic"  ? "O PC confirma na Epic sozinho." : "A Microsoft Store abre no PC.";
+            d->addButton("Baixar no PC", [id, name, how]() {
+                auto* c = new Dialog("Baixar " + name + "?\n\n" + how);
+                c->addButton("Cancelar", []() {});
+                c->addButton("Baixar", [id]() { sendAction("/api/install/" + id); });
+                c->open();
+            });
         }
+        if (canUninstall && !running) {
+            std::string how = kind == "steam"  ? "A Steam reinicia no PC. Saves na nuvem não são apagados." :
+                              kind == "epic"   ? "O PC confirma na Epic sozinho. Saves na nuvem não são apagados." :
+                              kind == "xbox"   ? "O Windows remove o jogo." : "O desinstalador do jogo abre na tela do PC.";
+            d->addButton("Desinstalar", [id, name, size, how]() {
+                auto* c = new Dialog("Desinstalar " + name + "?" + (size > 0 ? "\nLibera " + lsnx::bytes(size) + "." : "") + "\n\n" + how);
+                c->addButton("Cancelar", []() {});
+                c->addButton("Desinstalar", [id]() { sendAction("/api/uninstall/" + id); });
+                c->open();
+            });
+        }
+        d->addButton("Fechar", []() {});
+        d->open();
     };
 }
 
 std::string libSig;
+nlohmann::json libCache;
+
+const char* STORES[] = {"steam", "epic", "xbox", "ea", "nativo"};
+const int STORE_COUNT = 5;
+const size_t PAGE = 24;
 
 }  // namespace
 
@@ -275,78 +292,125 @@ LsnxLibraryTab::LsnxLibraryTab() : LsnxTab("Biblioteca do PC", 0) {
     libSig.clear();
     registerAction("Instalados / todos", BUTTON_X, [this](View*) {
         installedOnly = !installedOnly;
+        shown = PAGE;
         libSig.clear();
-        refresh();
+        build(libCache, installedOnly);
         return true;
     });
+    registerAction("Loja anterior", BUTTON_LB, [this](View*) { selectStore((storeIndex + STORE_COUNT - 1) % STORE_COUNT); return true; });
+    registerAction("Próxima loja", BUTTON_RB, [this](View*) { selectStore((storeIndex + 1) % STORE_COUNT); return true; });
 }
 
 View* LsnxLibraryTab::create() { return new LsnxLibraryTab(); }
+
+void LsnxLibraryTab::selectStore(int index) {
+    storeIndex = index;
+    shown = PAGE;
+    libSig.clear();
+    focusStore = true;
+    build(libCache, installedOnly);
+}
 
 void LsnxLibraryTab::refresh() {
     if (busy) return;
     busy = true;
     std::weak_ptr<bool> weak = alive;
-    bool onlyInst = installedOnly;
-    brls::async([this, weak, onlyInst]() {
+    brls::async([this, weak]() {
         auto r = lsnx::get("/api/library");
-        brls::sync([this, weak, r, onlyInst]() {
+        brls::sync([this, weak, r]() {
             auto a = weak.lock();
             if (!a || !*a) return;
             busy = false;
             if (!r.ok()) { libSig.clear(); showMessage(r.error, r.status == 401); return; }
-            try { build(r.body, onlyInst); } catch (...) { libSig.clear(); showMessage("Não consegui montar a biblioteca. Tente de novo (Y).", false); }
+            libCache = r.body;
+            try { build(libCache, installedOnly); } catch (...) { libSig.clear(); showMessage("Não consegui montar a biblioteca. Tente de novo (Y).", false); }
         });
     });
 }
 
 void LsnxLibraryTab::build(const nlohmann::json& body, bool onlyInst) {
-    {
-        {
-            std::vector<nlohmann::json> inst, notInst;
-            std::string sig = onlyInst ? "i|" : "a|";
-            for (auto& g : body["games"]) {
-                bool installed = g.value("installed", false);
-                sig += g.value("id", std::string()) + (installed ? "+" : "-") + (g.value("running", false) ? "r" : "") + "\n";
-                (installed ? inst : notInst).push_back(g);
-            }
-            if (sig == libSig) return;  // nothing changed: keep the grid and the cursor where they are
-            libSig = sig;
-
-            bool hadFocus = focusInside(content);
-            content->clearViews();
-            cells.clear();
-            header = new Header();
-            header->setTitle("Biblioteca do PC");
-            header->setSubtitle("A: baixar ou desinstalar  •  X: só instalados / todos  •  Y: atualizar");
-            content->addView(header);
-
-            View* first = nullptr;
-            auto section = [&](const std::string& title, const std::vector<nlohmann::json>& games) {
-                auto* h = new Header();
-                h->setTitle(title + " (" + std::to_string(games.size()) + ")");
-                h->setMarginTop(16);
-                content->addView(h);
-                if (games.empty()) {
-                    auto* l = new Label();
-                    l->setText("Nenhum jogo aqui.");
-                    l->setFontSize(18);
-                    l->setMarginBottom(10);
-                    content->addView(l);
-                    return;
-                }
-                auto* grid = new GridView(COLUMNS);
-                grid->setMarginTop(8);
-                for (auto& g : games) {
-                    auto* cell = new GameCell(g, clickFor(g));
-                    grid->addView(cell);
-                    if (!first) first = cell;
-                }
-                content->addView(grid);
-            };
-            section("Instalados", inst);
-            if (!onlyInst) section("Não instalados", notInst);
-            if (hadFocus && first) Application::giveFocus(first);
-        }
+    if (!body.is_object()) return;
+    std::string store = STORES[storeIndex];
+    int counts[STORE_COUNT] = {0};
+    std::vector<nlohmann::json> inst, notInst;
+    std::string sig = std::to_string(storeIndex) + (onlyInst ? "i" : "a") + std::to_string(shown) + "|";
+    for (auto& g : body["games"]) {
+        std::string kind = g.value("kind", std::string());
+        for (int i = 0; i < STORE_COUNT; i++) if (kind == STORES[i]) counts[i]++;
+        if (kind != store) continue;
+        bool installed = g.value("installed", false);
+        sig += g.value("id", std::string()) + (installed ? "+" : "-") + (g.value("running", false) ? "r" : "") + "\n";
+        (installed ? inst : notInst).push_back(g);
     }
+    if (sig == libSig) return;  // nothing changed: keep the grid and the cursor where they are
+    libSig = sig;
+
+    bool hadFocus = focusInside(content) || focusStore;
+    content->clearViews();
+    cells.clear();
+    header = new Header();
+    header->setTitle("Biblioteca do PC");
+    header->setSubtitle("L / R: trocar de loja  •  A: baixar ou desinstalar  •  X: só instalados  •  Y: atualizar");
+    content->addView(header);
+
+    // Store chips.
+    auto* chips = new Box(Axis::ROW);
+    chips->setMarginBottom(6);
+    View* storeChip = nullptr;
+    for (int i = 0; i < STORE_COUNT; i++) {
+        auto* chip = new Box(Axis::ROW);
+        chip->setFocusable(true);
+        chip->setPadding(8, 16, 8, 16);
+        chip->setMarginRight(10);
+        chip->setCornerRadius(18);
+        chip->setHighlightCornerRadius(20);
+        chip->setBackgroundColor(i == storeIndex ? nvgRGB(0, 160, 220) : nvgRGBA(255, 255, 255, 25));
+        auto* l = new Label();
+        l->setText(kindName(STORES[i]) + "  " + std::to_string(counts[i]));
+        l->setFontSize(16);
+        l->setTextColor(nvgRGB(255, 255, 255));
+        chip->addView(l);
+        chip->registerClickAction([this, i](View*) { selectStore(i); return true; });
+        chip->addGestureRecognizer(new TapGestureRecognizer(chip));
+        chips->addView(chip);
+        if (i == storeIndex) storeChip = chip;
+    }
+    content->addView(chips);
+
+    auto section = [&](const std::string& title, const std::vector<nlohmann::json>& games, size_t limit) {
+        auto* h = new Header();
+        h->setTitle(title + " (" + std::to_string(games.size()) + ")");
+        h->setMarginTop(12);
+        content->addView(h);
+        if (games.empty()) {
+            auto* l = new Label();
+            l->setText("Nenhum jogo aqui.");
+            l->setFontSize(18);
+            l->setMarginBottom(10);
+            content->addView(l);
+            return;
+        }
+        auto* grid = new GridView(COLUMNS);
+        grid->setMarginTop(8);
+        size_t n = std::min(limit, games.size());
+        for (size_t i = 0; i < n; i++) grid->addView(new GameCell(games[i], clickFor(games[i])));
+        content->addView(grid);
+        if (n < games.size()) {
+            auto* more = new DetailCell();
+            more->setText("Mostrar mais jogos");
+            more->setDetailText(std::to_string(games.size() - n) + " restantes");
+            more->setMarginTop(12);
+            more->registerClickAction([this](View*) {
+                shown += PAGE * 2;
+                libSig.clear();
+                build(libCache, installedOnly);
+                return true;
+            });
+            content->addView(more);
+        }
+    };
+    section("Instalados", inst, inst.size());
+    if (!onlyInst) section("Não instalados", notInst, shown);
+    if (hadFocus && storeChip) Application::giveFocus(storeChip);
+    focusStore = false;
 }

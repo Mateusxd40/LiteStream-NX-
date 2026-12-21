@@ -32,6 +32,10 @@ class LsnxLibraryTab : public LsnxTab {
     void refresh() override;
   private:
     void build(const nlohmann::json& body, bool onlyInst);
+    void selectStore(int index);
+    int storeIndex = 0;
+    size_t shown = 24;
+    bool focusStore = false;
     bool installedOnly = false;
 };
 
