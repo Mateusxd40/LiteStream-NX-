@@ -13,7 +13,7 @@ git -C "$SRC" submodule update --init --recursive
 python3 "$ROOT/scripts/prepare_client.py" "$SRC"
 python3 "$ROOT/tests/check_overlay.py" "$SRC"
 cmake -S "$SRC" -B "$SRC/build/switch" -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEKO3D=ON
-cmake --build "$SRC/build/switch" --target Moonlight.nro --parallel 4
+cmake --build "$SRC/build/switch" --target Moonlight.nro --parallel "$(nproc)"
 cp "$SRC/build/switch/Moonlight.nro" "$ROOT/dist/LiteStream-NX.nro"
 # Update package installed by the app over itself (Atualizar o app).
 bash "$ROOT/scripts/package_app.sh" "$SRC/build/switch" "$SRC" "$ROOT/dist/app"

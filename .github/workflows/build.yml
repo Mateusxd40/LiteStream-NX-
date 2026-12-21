@@ -6,6 +6,10 @@ on:
   pull_request:
 permissions:
   contents: read
+# A newer push cancels the older build still running: only the latest one is published.
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   windows:
     runs-on: windows-latest
@@ -37,6 +41,12 @@ jobs:
       image: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
+      # Keeps the upstream checkout and the compiled objects between runs: only changed files recompile.
+      - uses: actions/cache@v4
+        with:
+          path: .build/moonlight-switch
+          key: switch-build-v1-${{ github.sha }}
+          restore-keys: switch-build-v1-
       - name: Build native client
         shell: bash
         env:
@@ -57,7 +67,7 @@ jobs:
   release:
     # Each push to main becomes the release the app's "Atualizar o app" button installs.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [windows, switch]
+    needs: [switch]
     runs-on: ubuntu-latest
     permissions:
       contents: write
