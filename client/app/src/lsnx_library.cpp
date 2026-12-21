@@ -378,6 +378,9 @@ void LsnxLibraryTab::selectStore(int index) {
     build(libCache, installedOnly);
 }
 
+// Y: the PC refreshes Playnite and the game list (installed / uninstalled games).
+void LsnxLibraryTab::userRefresh() { sendAction("/api/sync"); }
+
 void LsnxLibraryTab::refresh() {
     if (busy) return;
     busy = true;

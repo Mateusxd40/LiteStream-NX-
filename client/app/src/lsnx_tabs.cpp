@@ -90,6 +90,7 @@ LsnxTab::LsnxTab(const std::string& title, int refreshMs) : refreshMs(refreshMs)
     scroll->setContentView(content);
     addView(scroll);
     registerAction("Atualizar", BUTTON_Y, [this](View*) {
+        userRefresh();
         refresh();
         return true;
     });

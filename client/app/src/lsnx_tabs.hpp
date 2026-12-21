@@ -13,6 +13,7 @@ class LsnxTab : public brls::Box {
 
   protected:
     virtual void refresh() = 0;
+    virtual void userRefresh() {}  // Y pressed by the user
     void scheduleNext();
     void showMessage(const std::string& text, bool askPin);
     brls::DetailCell* cell(const std::string& key, const std::string& title);
@@ -31,6 +32,7 @@ class LsnxLibraryTab : public LsnxTab {
     static brls::View* create();
   protected:
     void refresh() override;
+    void userRefresh() override;
   private:
     void build(const nlohmann::json& body, bool onlyInst);
     void selectStore(int index);
