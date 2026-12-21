@@ -4,3 +4,6 @@ dist/
 **/obj/
 __pycache__/
 *.pyc
+
+tools/nspmaker/out/
+tools/nspmaker/*.exe

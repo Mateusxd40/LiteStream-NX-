@@ -1,0 +1,50 @@
+// LiteStream NX: PC library, downloads and PC usage tabs.
+#pragma once
+#include <borealis.hpp>
+#include <map>
+#include <memory>
+
+class LsnxTab : public brls::Box {
+  public:
+    LsnxTab(const std::string& title, int refreshMs);
+    ~LsnxTab() override;
+    void willAppear(bool resetState) override;
+
+  protected:
+    virtual void refresh() = 0;
+    void scheduleNext();
+    void showMessage(const std::string& text, bool askPin);
+    brls::DetailCell* cell(const std::string& key, const std::string& title);
+    brls::Header* header;
+    brls::Box* content;
+    std::map<std::string, brls::DetailCell*> cells;
+    std::shared_ptr<bool> alive;
+    bool busy = false;
+    int refreshMs;
+};
+
+class LsnxLibraryTab : public LsnxTab {
+  public:
+    LsnxLibraryTab();
+    static brls::View* create();
+  protected:
+    void refresh() override;
+  private:
+    bool installedOnly = false;
+};
+
+class LsnxDownloadsTab : public LsnxTab {
+  public:
+    LsnxDownloadsTab();
+    static brls::View* create();
+  protected:
+    void refresh() override;
+};
+
+class LsnxPcTab : public LsnxTab {
+  public:
+    LsnxPcTab();
+    static brls::View* create();
+  protected:
+    void refresh() override;
+};

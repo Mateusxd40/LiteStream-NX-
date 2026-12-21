@@ -15,6 +15,32 @@ def replace_once(root, path, old, new):
 
 def apply(root):
     r = lambda p, a, b: replace_once(root, p, a, b)
+    # LiteStream NX screens (PC library, downloads, PC usage) live in client/ and are copied in.
+    extra = Path(__file__).resolve().parent.parent / "client"
+    for f in extra.rglob("*"):
+        if f.is_file():
+            dst = root / f.relative_to(extra)
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(f.read_bytes())
+    import os
+    build = int(os.environ.get("LSNX_BUILD", "0") or 0)
+    (root / "app/src/lsnx_build.hpp").write_text(f"#pragma once\n#define LSNX_BUILD {build}\n", encoding="utf-8")
+    # Self-update: build and install the app NCAs on the console, reusing the forwarder code.
+    inc = (Path(__file__).resolve().parent / "lsnx_selfinstall.inc").read_text(encoding="utf-8")
+    r("app/src/forwarder_maker.cpp", "int makeForwarder(const Host& host, const App& app, bool add_moonlight_logo) {\n    return static_cast",
+      inc + "int makeForwarder(const Host& host, const App& app, bool add_moonlight_logo) {\n    return static_cast")
+    r("app/src/forwarder_maker.cpp", "#else\n\nint makeForwarder(",
+      "#else\n\nvoid lsnxCleanupOld() {}\nint lsnxInstallSelf(const std::string&) { return -1; }\n\nint makeForwarder(")
+    r("app/src/main_tabs_view.cpp", '#include "settings_tab.hpp"', '#include "settings_tab.hpp"\n#include "lsnx_tabs.hpp"\n#include "lsnx_update.hpp"')
+    r("app/src/main_tabs_view.cpp", "    MainTabs::instanse = this;", "    MainTabs::instanse = this;\n    lsnxCleanupOld();")
+    r("app/src/main_tabs_view.cpp", '    addTab("tabs/about"_i18n, AboutTab::create);', '    addTab("Atualizar o app", LsnxUpdateTab::create);\n    addTab("tabs/about"_i18n, AboutTab::create);')
+    r("app/src/main_tabs_view.cpp", '    addTab("tabs/add_host"_i18n, AddHostTab::create);', '''    if (!hosts.empty()) {
+        addTab("Biblioteca do PC", LsnxLibraryTab::create);
+        addTab("Downloads", LsnxDownloadsTab::create);
+        addTab("Uso do PC", LsnxPcTab::create);
+        addSeparator();
+    }
+    addTab("tabs/add_host"_i18n, AddHostTab::create);''')
     # Do not change the tested upstream decoder, networking, or target names.
     r("CMakeLists.txt", '--create "${PROJECT_NAME}" "${PROJECT_AUTHOR}"', '--create "LiteStream NX" "${PROJECT_AUTHOR}"')
     r("app/src/main.cpp", 'getHomeDirectory("Moonlight-Switch")', 'getHomeDirectory("LiteStream-NX")')

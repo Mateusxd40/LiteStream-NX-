@@ -15,5 +15,7 @@ python3 "$ROOT/tests/check_overlay.py" "$SRC"
 cmake -S "$SRC" -B "$SRC/build/switch" -DPLATFORM_SWITCH=ON -DCMAKE_BUILD_TYPE=Release -DUSE_DEKO3D=ON
 cmake --build "$SRC/build/switch" --target Moonlight.nro --parallel 4
 cp "$SRC/build/switch/Moonlight.nro" "$ROOT/dist/LiteStream-NX.nro"
+# Update package installed by the app over itself (Atualizar o app).
+bash "$ROOT/scripts/package_app.sh" "$SRC/build/switch" "$SRC" "$ROOT/dist/app"
 # Ship license and exact corresponding-source recipe with the binary.
 cp "$SRC/LICENSE" "$ROOT/dist/UPSTREAM-LICENSE.txt"
