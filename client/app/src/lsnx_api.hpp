@@ -9,6 +9,7 @@ struct Reply {
     int status = 0;        // HTTP status, 0 = no connection
     nlohmann::json body;   // parsed JSON (null when not JSON)
     std::string error;     // human readable error in pt-BR
+    std::string raw;       // raw response body (covers are JPEG)
     bool ok() const { return status == 200 && body.is_object() && body.value("ok", true); }
 };
 

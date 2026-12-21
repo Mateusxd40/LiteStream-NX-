@@ -74,6 +74,7 @@ static Reply request(const std::string& path, bool is_post) {
         return r;
     }
     r.status = (int)status;
+    r.raw = data;
     r.body = nlohmann::json::parse(data, nullptr, false);
     if (r.body.is_discarded()) r.body = nullptr;
     if (r.status == 401) r.error = "PIN errado. Veja o PIN na tela do LiteStream NX no PC.";
