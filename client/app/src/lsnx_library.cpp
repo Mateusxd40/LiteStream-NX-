@@ -63,7 +63,15 @@ void coverRequest(const std::string& id, std::weak_ptr<bool> alive, Image* image
 }
 
 // Runs on the async thread; one cover per call so other requests (install, refresh) are not held up.
+void coverStepInner();
 void coverStep() {
+    try { coverStepInner(); } catch (...) {
+        std::lock_guard<std::mutex> lock(coverMutex);
+        coverQueue.clear();
+        coverRunning = false;
+    }
+}
+void coverStepInner() {
     CoverJob job;
     {
         std::lock_guard<std::mutex> lock(coverMutex);
@@ -76,7 +84,7 @@ void coverStep() {
         }
     }
     std::string path = coverDir() + job.id + ".jpg", data;
-    if (!readFile(path, data)) {
+    if (!readFile("romfs:/lsnx/covers/" + job.id + ".jpg", data) && !readFile(path, data)) {
         auto r = lsnx::get("/api/cover/" + job.id);
         if (r.status == 200 && r.raw.size() > 4 && (unsigned char)r.raw[0] == 0xFF && (unsigned char)r.raw[1] == 0xD8) {
             data = r.raw;
@@ -90,7 +98,9 @@ void coverStep() {
     if (!data.empty()) {
         brls::sync([job, data]() {
             auto a = job.alive.lock();
-            if (a && *a) job.image->setImageFromMem((const unsigned char*)data.data(), (int)data.size());
+            if (a && *a) {
+                try { job.image->setImageFromMem((const unsigned char*)data.data(), (int)data.size()); } catch (...) {}
+            }
         });
     }
     brls::async([]() { coverStep(); });
@@ -114,7 +124,8 @@ class GameCell : public Box {
         setHighlightCornerRadius(RADIUS + 3);
         setBackgroundColor(kind == "steam" ? nvgRGB(27, 40, 56) : kind == "epic" ? nvgRGB(42, 42, 46) : nvgRGB(40, 48, 60));
 
-        // Name in the middle, seen until (or if no) cover arrives.
+        // Name in the middle when the game has no cover.
+        if (!hasCover) {
         auto* holder = new Box(Axis::COLUMN);
         holder->setDetachedPosition(0, 0);
         holder->setWidth(CELL_W);
@@ -130,6 +141,7 @@ class GameCell : public Box {
         big->setTextColor(nvgRGBA(255, 255, 255, 170));
         holder->addView(big);
         addView(holder);
+        }
 
         image = new Image();
         image->setWidth(CELL_W);
@@ -188,16 +200,30 @@ class GameCell : public Box {
 
     ~GameCell() override { *alive = false; }
 
-    void draw(NVGcontext* vg, float x, float y, float width, float height, Style style, FrameContext* ctx) override {
-        // Ask for the cover only when the cell comes near the screen.
-        if (hasCover && !requested && y + height > -300 && y < Application::contentHeight + 300) {
-            requested = true;
-            coverRequest(id, alive, image);
+    // 349 games: draw (and ask for the cover of) only the cells near the visible area.
+    void frame(FrameContext* ctx) override {
+        if (!nearScreen(0)) {
+            if (hasCover && !requested && nearScreen(CELL_H * 2)) requestCover();
+            return;
         }
-        Box::draw(vg, x, y, width, height, style, ctx);
+        if (hasCover && !requested) requestCover();
+        Box::frame(ctx);
     }
 
   private:
+    bool nearScreen(float margin) {
+        float top = getY(), bottom = top + getHeight();
+        for (Box* b = getParent(); b; b = b->getParent()) {
+            float t, r, bo, l;
+            b->getCullingBounds(&t, &r, &bo, &l);
+            if (bottom < t - margin || top > bo + margin) return false;
+        }
+        return true;
+    }
+    void requestCover() {
+        requested = true;
+        coverRequest(id, alive, image);
+    }
     std::shared_ptr<bool> alive;
     std::string id;
     bool hasCover = false, requested = false;
@@ -269,10 +295,17 @@ void LsnxLibraryTab::refresh() {
             if (!a || !*a) return;
             busy = false;
             if (!r.ok()) { libSig.clear(); showMessage(r.error, r.status == 401); return; }
+            try { build(r.body, onlyInst); } catch (...) { libSig.clear(); showMessage("Não consegui montar a biblioteca. Tente de novo (Y).", false); }
+        });
+    });
+}
 
+void LsnxLibraryTab::build(const nlohmann::json& body, bool onlyInst) {
+    {
+        {
             std::vector<nlohmann::json> inst, notInst;
             std::string sig = onlyInst ? "i|" : "a|";
-            for (auto& g : r.body["games"]) {
+            for (auto& g : body["games"]) {
                 bool installed = g.value("installed", false);
                 sig += g.value("id", std::string()) + (installed ? "+" : "-") + (g.value("running", false) ? "r" : "") + "\n";
                 (installed ? inst : notInst).push_back(g);
@@ -314,6 +347,6 @@ void LsnxLibraryTab::refresh() {
             section("Instalados", inst);
             if (!onlyInst) section("Não instalados", notInst);
             if (hadFocus && first) Application::giveFocus(first);
-        });
-    });
+        }
+    }
 }

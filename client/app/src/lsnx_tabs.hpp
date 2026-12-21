@@ -1,6 +1,7 @@
 // LiteStream NX: PC library, downloads and PC usage tabs.
 #pragma once
 #include <borealis.hpp>
+#include <borealis/extern/nlohmann/json.hpp>
 #include <map>
 #include <memory>
 
@@ -30,6 +31,7 @@ class LsnxLibraryTab : public LsnxTab {
   protected:
     void refresh() override;
   private:
+    void build(const nlohmann::json& body, bool onlyInst);
     bool installedOnly = false;
 };
 

@@ -7,3 +7,4 @@ __pycache__/
 
 tools/nspmaker/out/
 tools/nspmaker/*.exe
+client/resources/lsnx/covers/
