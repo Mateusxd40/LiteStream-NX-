@@ -343,6 +343,45 @@ void LsnxLibraryTab::refresh() {
     });
 }
 
+// Store chip: solid colours that read on light and dark themes; turns white while the cursor is on it.
+class StoreChip : public Box {
+  public:
+    StoreChip(const std::string& text, bool selected) : Box(Axis::ROW), selected(selected) {
+        setFocusable(true);
+        setPadding(8, 18, 8, 18);
+        setMarginRight(10);
+        setCornerRadius(18);
+        setHighlightCornerRadius(20);
+        label = new Label();
+        label->setText(text);
+        label->setFontSize(17);
+        addView(label);
+        paint(false);
+    }
+    void onFocusGained() override { Box::onFocusGained(); paint(true); }
+    void onFocusLost() override { Box::onFocusLost(); paint(false); }
+
+  private:
+    void paint(bool focused) {
+        if (focused) {
+            setBackgroundColor(nvgRGB(255, 255, 255));
+            setBorderColor(nvgRGB(0, 160, 220));
+            setBorderThickness(3);
+            label->setTextColor(nvgRGB(10, 20, 30));
+        } else if (selected) {
+            setBackgroundColor(nvgRGB(0, 130, 200));
+            setBorderThickness(0);
+            label->setTextColor(nvgRGB(255, 255, 255));
+        } else {
+            setBackgroundColor(nvgRGB(55, 60, 70));
+            setBorderThickness(0);
+            label->setTextColor(nvgRGB(230, 232, 236));
+        }
+    }
+    bool selected;
+    Label* label;
+};
+
 void LsnxLibraryTab::build(const nlohmann::json& body, bool onlyInst) {
     if (!body.is_object()) return;
     std::string store = STORES[storeIndex];
@@ -374,18 +413,7 @@ void LsnxLibraryTab::build(const nlohmann::json& body, bool onlyInst) {
     chips->setMarginBottom(6);
     View* storeChip = nullptr;
     for (int i = 0; i < STORE_COUNT; i++) {
-        auto* chip = new Box(Axis::ROW);
-        chip->setFocusable(true);
-        chip->setPadding(8, 16, 8, 16);
-        chip->setMarginRight(10);
-        chip->setCornerRadius(18);
-        chip->setHighlightCornerRadius(20);
-        chip->setBackgroundColor(i == storeIndex ? nvgRGB(0, 160, 220) : nvgRGBA(255, 255, 255, 25));
-        auto* l = new Label();
-        l->setText(kindName(STORES[i]) + "  " + std::to_string(counts[i]));
-        l->setFontSize(16);
-        l->setTextColor(nvgRGB(255, 255, 255));
-        chip->addView(l);
+        auto* chip = new StoreChip(kindName(STORES[i]) + "  " + std::to_string(counts[i]), i == storeIndex);
         chip->registerClickAction([this, i](View*) { selectStore(i); return true; });
         chip->addGestureRecognizer(new TapGestureRecognizer(chip));
         chips->addView(chip);
