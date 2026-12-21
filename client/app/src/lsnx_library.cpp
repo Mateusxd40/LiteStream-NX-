@@ -4,6 +4,7 @@
 #include "grid_view.hpp"
 #include "Settings.hpp"
 #include <deque>
+#include <map>
 #include <fstream>
 #include <functional>
 #include <mutex>
@@ -116,6 +117,9 @@ void coverRequest(const std::string& id, std::weak_ptr<bool> alive, Image* image
 }
 // ---------- one game ----------
 
+class GameCell;
+std::map<std::string, GameCell*> liveCells;
+
 class GameCell : public Box {
   public:
     GameCell(const nlohmann::json& g, std::function<void()> click) : Box(Axis::COLUMN) {
@@ -202,11 +206,39 @@ class GameCell : public Box {
         bottom->addView(bar);
         addView(bottom);
 
+        // Task overlay (uninstalling / installing) with a progress bar drawn in frame().
+        taskBox = new Box(Axis::COLUMN);
+        taskBox->setDetachedPosition(0, CELL_H / 2 - 34);
+        taskBox->setWidth(CELL_W);
+        taskBox->setHeight(48);
+        taskBox->setBackgroundColor(nvgRGBA(0, 0, 0, 210));
+        taskBox->setAlignItems(AlignItems::CENTER);
+        taskBox->setPadding(6, 6, 6, 6);
+        taskLabel = new Label();
+        taskLabel->setFontSize(13);
+        taskLabel->setSingleLine(true);
+        taskLabel->setHorizontalAlign(HorizontalAlign::CENTER);
+        taskLabel->setTextColor(nvgRGB(255, 255, 255));
+        taskBox->addView(taskLabel);
+        addView(taskBox);
+        setTask(g.value("task", std::string()), (float)g.value("taskProgress", -1.0));
+
         addGestureRecognizer(new TapGestureRecognizer(this));
         registerClickAction([click](View*) { click(); return true; });
+        liveCells[id] = this;
     }
 
-    ~GameCell() override { *alive = false; }
+    void setTask(const std::string& text, float p) {
+        taskProgress = text.empty() ? -1 : p;
+        taskBox->setVisibility(text.empty() ? Visibility::GONE : Visibility::VISIBLE);
+        if (!text.empty()) taskLabel->setText(p >= 0 ? text + "  " + std::to_string((int)(std::min(1.f, p) * 100)) + "%" : text);
+    }
+
+    ~GameCell() override {
+        *alive = false;
+        auto it = liveCells.find(id);
+        if (it != liveCells.end() && it->second == this) liveCells.erase(it);
+    }
     bool drawnOnce = false;
 
     // 349 games: draw (and ask for the cover of) only the cells near the visible area.
@@ -218,6 +250,19 @@ class GameCell : public Box {
         if (hasCover && !requested) requestCover();
         if (!drawnOnce) { drawnOnce = true; lsnx::log("desenhando celula " + id); }
         Box::frame(ctx);
+        if (taskProgress >= 0) {
+            Rect f = getFrame();
+            float bx = f.getMinX() + 12, bw = f.getWidth() - 24, by = f.getMinY() + CELL_H / 2 - 4, bh = 7;
+            float p = std::max(0.f, std::min(1.f, taskProgress));
+            nvgBeginPath(ctx->vg);
+            nvgRoundedRect(ctx->vg, bx, by, bw, bh, 3);
+            nvgFillColor(ctx->vg, nvgRGBA(255, 255, 255, 60));
+            nvgFill(ctx->vg);
+            nvgBeginPath(ctx->vg);
+            nvgRoundedRect(ctx->vg, bx, by, std::max(bh, bw * p), bh, 3);
+            nvgFillColor(ctx->vg, nvgRGB(0, 160, 230));
+            nvgFill(ctx->vg);
+        }
     }
 
   private:
@@ -239,6 +284,9 @@ class GameCell : public Box {
     bool hasCover = false, requested = false;
     Image* image = nullptr;
     Label* title = nullptr;
+    Box* taskBox = nullptr;
+    Label* taskLabel = nullptr;
+    float taskProgress = -1;
 };
 
 void sendAction(const std::string& path) {
@@ -252,6 +300,8 @@ void sendAction(const std::string& path) {
         });
     });
 }
+
+std::function<void()> libRefreshSoon = [] {};
 
 // A on a game: menu with what can be done to it.
 std::function<void()> clickFor(const nlohmann::json& g) {
@@ -271,7 +321,7 @@ std::function<void()> clickFor(const nlohmann::json& g) {
             d->addButton("Baixar no PC", [id, name, how]() {
                 auto* c = new Dialog("Baixar " + name + "?\n\n" + how);
                 c->addButton("Cancelar", []() {});
-                c->addButton("Baixar", [id]() { sendAction("/api/install/" + id); });
+                c->addButton("Baixar", [id]() { sendAction("/api/install/" + id); libRefreshSoon(); });
                 c->open();
             });
         }
@@ -282,7 +332,7 @@ std::function<void()> clickFor(const nlohmann::json& g) {
             d->addButton("Desinstalar", [id, name, size, how]() {
                 auto* c = new Dialog("Desinstalar " + name + "?" + (size > 0 ? "\nLibera " + lsnx::bytes(size) + "." : "") + "\n\n" + how);
                 c->addButton("Cancelar", []() {});
-                c->addButton("Desinstalar", [id]() { sendAction("/api/uninstall/" + id); });
+                c->addButton("Desinstalar", [id]() { sendAction("/api/uninstall/" + id); libRefreshSoon(); });
                 c->open();
             });
         }
@@ -302,6 +352,10 @@ const size_t PAGE = 24;
 
 LsnxLibraryTab::LsnxLibraryTab() : LsnxTab("Biblioteca do PC", 0) {
     libSig.clear();
+    std::weak_ptr<bool> weak = alive;
+    libRefreshSoon = [this, weak]() {
+        brls::delay(1500, [this, weak]() { auto a = weak.lock(); if (a && *a) refresh(); });
+    };
     registerAction("Instalados / todos", BUTTON_X, [this](View*) {
         installedOnly = !installedOnly;
         shown = PAGE;
@@ -339,6 +393,11 @@ void LsnxLibraryTab::refresh() {
             if (!r.ok()) { libSig.clear(); showMessage(r.error, r.status == 401); return; }
             libCache = r.body;
             try { build(libCache, installedOnly); } catch (...) { libSig.clear(); showMessage("Não consegui montar a biblioteca. Tente de novo (Y).", false); }
+            bool tasks = false;
+            if (libCache.is_object() && libCache.contains("games"))
+                for (auto& g : libCache["games"]) if (!g.value("task", std::string()).empty()) { tasks = true; break; }
+            refreshMs = tasks ? 1500 : 0;
+            scheduleNext();
         });
     });
 }
@@ -396,7 +455,14 @@ void LsnxLibraryTab::build(const nlohmann::json& body, bool onlyInst) {
         sig += g.value("id", std::string()) + (installed ? "+" : "-") + (g.value("running", false) ? "r" : "") + "\n";
         (installed ? inst : notInst).push_back(g);
     }
-    if (sig == libSig) return;  // nothing changed: keep the grid and the cursor where they are
+    if (sig == libSig) {  // nothing changed: keep the grid and the cursor where they are, only update tasks
+        for (auto* list : {&inst, &notInst})
+            for (auto& g : *list) {
+                auto it = liveCells.find(g.value("id", std::string()));
+                if (it != liveCells.end()) it->second->setTask(g.value("task", std::string()), (float)g.value("taskProgress", -1.0));
+            }
+        return;
+    }
     libSig = sig;
     lsnx::log("montando loja " + store + " inst=" + std::to_string(inst.size()) + " nao=" + std::to_string(notInst.size()));
 
