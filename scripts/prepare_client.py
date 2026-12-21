@@ -58,7 +58,17 @@ def apply(root):
       "        if (R_SUCCEEDED(appletGetMainAppletApplicationControlProperty(&lsnx_nacp)) && lsnx_nacp.video_capture == 1)\n"
       "            appletInitializeGamePlayRecording();\n    }\n    appletSetWirelessPriorityMode")
     r("app/src/utils/Settings.hpp", "VideoCodec m_video_codec = H265;", "VideoCodec m_video_codec = H264;")
-    r("app/src/utils/Settings.hpp", "int m_bitrate = 10000;", "int m_bitrate = 15000;")
+    r("app/src/utils/Settings.hpp", "int m_bitrate = 10000;", "int m_bitrate = 10000; // LiteStream: 10 Mbps, low latency")
+    # Lowest latency: one decoded frame queued instead of three (each queued frame = ~16 ms of delay).
+    r("app/src/utils/Settings.hpp", "int m_frames_queue_size = 3;", "int m_frames_queue_size = 1;")
+    # One-time migration of saved settings to the low latency profile (720p60, H.264, 10 Mbps, queue 1).
+    r("app/src/utils/Settings.cpp", "    if (m_frames_queue_size < 1) m_frames_queue_size = 1;\n",
+      "    if (m_frames_queue_size < 1) m_frames_queue_size = 1;\n"
+      "    if (!json_object_get(settings, \"lsnx_latency_v1\")) {\n"
+      "        m_frames_queue_size = 1; m_bitrate = 10000; m_fps = 60; m_resolution = 720; m_video_codec = H264;\n"
+      "    }\n")
+    r("app/src/utils/Settings.cpp", '    json_object_set_new(settings, "bitrate", json_integer(m_bitrate));\n',
+      '    json_object_set_new(settings, "bitrate", json_integer(m_bitrate));\n    json_object_set_new(settings, "lsnx_latency_v1", json_integer(1));\n')
     r("app/src/app_list_view.cpp", "gridView = new GridView();", "gridView = new GridView(5);")
     r("app/src/app_list_view.cpp", "AppInfoList sortedApps = result.value();", '''AppInfoList sortedApps = result.value();
                             // Only entries exported from the installed Playnite library.
