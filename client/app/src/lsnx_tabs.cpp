@@ -41,6 +41,19 @@ class BarCell : public DetailCell {
     }
 };
 
+// Shortens a UTF-8 name to about n characters (never cuts a multi-byte character).
+std::string shortName(const std::string& s, size_t n) {
+    size_t chars = 0, i = 0;
+    while (i < s.size()) {
+        unsigned char c = s[i];
+        size_t len = c < 0x80 ? 1 : (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4;
+        if (chars == n) return s.substr(0, i) + "…";
+        i += len;
+        chars++;
+    }
+    return s;
+}
+
 NVGcolor GREEN = nvgRGB(80, 200, 120), YELLOW = nvgRGB(240, 190, 60), GREY = nvgRGB(150, 150, 150), RED = nvgRGB(235, 90, 80);
 
 std::string kindName(const std::string& k) {
@@ -226,21 +239,25 @@ void LsnxDownloadsTab::refresh() {
             busy = false;
             if (!r.ok()) { dlSig.clear(); showMessage(r.error, r.status == 401); scheduleNext(); return; }
             std::vector<Row> rows;
-            Row h1; h1.header = true; h1.key = "#games"; h1.title = "Jogos (Steam e Epic)"; h1.detail = "Atualiza sozinho";
+            Row h1; h1.header = true; h1.key = "#games"; h1.title = "Jogos (Steam, Epic e Xbox)"; h1.detail = "Atualiza sozinho";
             rows.push_back(h1);
             int n = 0;
             for (auto& it : r.body["items"]) {
                 Row row;
                 row.key = "g:" + it.value("source", "") + ":" + it.value("id", "");
-                row.title = it.value("name", "") + "  (" + it.value("source", "") + ")";
                 std::string st = it.value("state", "");
                 double total = it.value("total", 0.0), done = it.value("done", 0.0), spd = it.value("speed", 0.0);
+                double prog = it.value("progress", 0.0);
                 long long eta = it.value("eta", -1LL);
-                std::string det = st;
-                if (total > 0) det += "  •  " + lsnx::percent(it.value("progress", 0.0)) + "  •  " + lsnx::bytes(done) + " de " + lsnx::bytes(total);
+                // Short line that fits: name + % on the left, sizes/speed/time on the right, bar underneath.
+                row.title = shortName(it.value("name", ""), 24) + "  •  " + (total > 0 || prog > 0 ? lsnx::percent(prog) : st);
+                std::string det;
+                if (total > 0) det = lsnx::bytes(done) + " / " + lsnx::bytes(total);
+                else det = st;
                 if (spd > 0) det += "  •  " + lsnx::speed(spd);
-                if (eta >= 0) det += "  •  falta " + lsnx::eta(eta);
+                if (eta >= 0) det += "  •  " + lsnx::eta(eta);
                 row.detail = det;
+                if (total > 0 || prog > 0) row.progress = (float)prog;
                 row.color = st == "Baixando" ? GREEN : YELLOW;
                 rows.push_back(row);
                 n++;
@@ -253,16 +270,16 @@ void LsnxDownloadsTab::refresh() {
             for (auto& it : r.body["torrents"]) {
                 Row row;
                 row.key = "t:" + it.value("name", "");
-                row.title = it.value("name", "");
                 std::string st = it.value("state", "");
-                double total = it.value("total", 0.0), spd = it.value("speed", 0.0);
+                double total = it.value("total", 0.0), spd = it.value("speed", 0.0), prog = it.value("progress", 0.0);
                 long long eta = it.value("eta", -1LL);
-                std::string det = st + "  •  " + lsnx::percent(it.value("progress", 0.0));
-                if (total > 0) det += " de " + lsnx::bytes(total);
+                row.title = shortName(it.value("name", ""), 24) + "  •  " + lsnx::percent(prog);
+                std::string det = st;
+                if (total > 0) det += "  •  " + lsnx::bytes(total);
                 if (spd > 0) det += "  •  " + lsnx::speed(spd);
-                if (eta >= 0 && st == "Baixando") det += "  •  falta " + lsnx::eta(eta);
-                det += "  •  " + std::to_string(it.value("seeds", 0)) + " fontes";
+                if (eta >= 0 && st == "Baixando") det += "  •  " + lsnx::eta(eta);
                 row.detail = det;
+                row.progress = (float)prog;
                 row.color = st == "Baixando" ? GREEN : (st == "Erro" ? RED : GREY);
                 rows.push_back(row);
                 t++;
