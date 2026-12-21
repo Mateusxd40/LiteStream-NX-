@@ -41,7 +41,12 @@ def apply(root):
     }
     addTab("tabs/add_host"_i18n, AddHostTab::create);''')
     # Do not change the tested upstream decoder, networking, or target names.
-    # Biblioteca do PC is always the first tab.
+    # Windows (desktop) session: Switch keyboard for text fields clicked on the PC (lsnx_desktop.cpp).
+    r("app/src/streaming_view.cpp", '#include "streaming_input_overlay.hpp"',
+      '#include "streaming_input_overlay.hpp"\nvoid lsnxDesktopTick(const std::string& appName);\nvoid lsnxDesktopStop();')
+    r("app/src/streaming_view.cpp", "    session->draw(vg, (int) width, (int) height);\n",
+      "    session->draw(vg, (int) width, (int) height);\n    lsnxDesktopTick(app.name);\n")
+    r("app/src/streaming_view.cpp", "    terminated = true;\n", "    terminated = true;\n    lsnxDesktopStop();\n")    # Biblioteca do PC is always the first tab.
     r("app/src/main_tabs_view.cpp", "    auto hosts = Settings::instance().hosts();\n",
       "    auto hosts = Settings::instance().hosts();\n    if (!hosts.empty()) {\n        addTab(\"Biblioteca do PC\", LsnxLibraryTab::create);\n        addSeparator();\n    }\n")
     r("CMakeLists.txt", '--create "${PROJECT_NAME}" "${PROJECT_AUTHOR}"', '--create "LiteStream NX" "${PROJECT_AUTHOR}"')
